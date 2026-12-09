@@ -81,8 +81,16 @@ export type SanctionsHttpConfig = {
  * `{ status: "unknown" }`, and caches definite answers for `cacheTtlMs`.
  */
 export function sanctionsHttpScreen(cfg: SanctionsHttpConfig = {}): Screen {
-  const base = (cfg.baseUrl ?? SANCTIONS_API_DEFAULT_BASE_URL).trim().replace(/\/+$/, "");
-  if (!/^https?:\/\//.test(base)) throw new Error(`sanctionsHttpScreen baseUrl must be http(s): ${base}`);
+  let parsedBase: URL;
+  try {
+    parsedBase = new URL((cfg.baseUrl ?? SANCTIONS_API_DEFAULT_BASE_URL).trim());
+  } catch {
+    throw new Error("sanctionsHttpScreen baseUrl must be a valid https:// URL");
+  }
+  if (parsedBase.protocol !== "https:" || parsedBase.username || parsedBase.password) {
+    throw new Error("sanctionsHttpScreen baseUrl must use an https:// origin without credentials");
+  }
+  const basePath = parsedBase.pathname.replace(/\/+$/, "");
   const timeoutMs = cfg.timeoutMs ?? 4000;
   const ttl = cfg.cacheTtlMs ?? 5 * 60_000;
   const doFetch = cfg.fetch ?? globalThis.fetch;
@@ -101,7 +109,10 @@ export function sanctionsHttpScreen(cfg: SanctionsHttpConfig = {}): Screen {
     try {
       const headers: Record<string, string> = { Accept: "application/json" };
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      const res = await doFetch(`${base}/v1/check/${a}?only=sanctions`, { method: "GET", headers, signal: ac.signal });
+      const endpoint = new URL(parsedBase.origin);
+      endpoint.pathname = `${basePath}/v1/check/${encodeURIComponent(a)}`;
+      endpoint.searchParams.set("only", "sanctions");
+      const res = await doFetch(endpoint.toString(), { method: "GET", headers, signal: ac.signal });
       if (!res.ok) return { status: "unknown", reason: `sanctions API returned HTTP ${res.status}` };
       let payload: unknown;
       try {
